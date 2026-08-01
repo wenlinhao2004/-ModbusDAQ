@@ -11,8 +11,7 @@ namespace IndustrialDAQ.ViewModels;
 public partial class DeviceViewModel : ObservableObject, IDisposable
 {
     private IDeviceDriver _driver;
-    private DataPipeline<Dictionary<string, double>>? _pipeline;
-    private CancellationTokenSource? _timerCts;
+    private readonly DevicePoller _poller = new();
 
     public string DeviceId { get; set; }
     public string DeviceName { get; set; } = "";
@@ -21,7 +20,8 @@ public partial class DeviceViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isConnected;
     [ObservableProperty] private string _statusText = "未连接";
     [ObservableProperty] private string _pipelineStatus = "未启动";
-    [ObservableProperty] private int _queueSize;
+
+    public int QueueSize => _poller.QueueSize;
 
     public ObservableCollection<TagViewModel> Tags { get; } = new();
     public List<TagConfig> TagConfigs { get; }
@@ -102,100 +102,50 @@ public partial class DeviceViewModel : ObservableObject, IDisposable
 
     public async Task DisconnectAsync()
     {
-        _timerCts?.Cancel();
-        _timerCts?.Dispose();
-        _timerCts = null;
-
-        if (_pipeline != null)
-        {
-            await _pipeline.StopAsync();
-            _pipeline.Dispose();
-            _pipeline = null;
-        }
+        await _poller.StopAsync();
 
         _driver.Disconnect();
         IsConnected = false;
         StatusText = $"[{DeviceName}] 未连接";
         PipelineStatus = "未启动";
-        QueueSize = 0;
     }
 
     // ==================== 管道 ====================
 
     private void StartPipeline()
     {
-        _pipeline?.Dispose();
-        _pipeline = new DataPipeline<Dictionary<string, double>>();
+        // 订阅调度器事件 —— 带上设备名前缀
+        _poller.OnDataReceived += values => OnDataReceived?.Invoke(values);
+        _poller.OnLog += msg => OnLog?.Invoke($"[{DeviceName}] {msg}");
+        _poller.OnError += ex => OnError?.Invoke(ex);
 
-        _pipeline.OnLog += msg => OnLog?.Invoke($"[{DeviceName}] {msg}");
-        _pipeline.OnError += ex => OnError?.Invoke(ex);
-
-        var driver = _driver;
-
-        _pipeline.Start(
-            producerFunc: async (ct) =>
-            {
-                try
-                {
-                    return await driver.ReadAllTagsAsync(TagConfigs);
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested)
-                {
-                    OnLog?.Invoke($"[{DeviceName}] 连接断开: {ex.Message}");
-
-                    for (int attempt = 1; attempt <= 5; attempt++)
-                    {
-                        if (ct.IsCancellationRequested) break;
-
-                        await Task.Delay(attempt * 2000, ct);
-                        bool reconnected = await driver.ReconnectAsync();
-                        if (reconnected)
-                        {
-                            IsConnected = true;
-                            StatusText = $"[{DeviceName}] 已连接 ({driver.ConnectionType})";
-                            OnLog?.Invoke($"[{DeviceName}] 重连成功 (第 {attempt} 次)");
-                            return new Dictionary<string, double>();
-                        }
-                    }
-                    throw;
-                }
-            },
-            consumerAction: (values) =>
-            {
-                OnDataReceived?.Invoke(values);
-            },
-            produceIntervalMs: 1000,
-            boundedCapacity: 100
-        );
+        // 启动轮询
+        _poller.Start(_driver, TagConfigs, 1000);
 
         PipelineStatus = "运行中";
-        _timerCts?.Cancel();
-        _timerCts = new CancellationTokenSource();
-        _ = UiRefreshLoop(_timerCts.Token);
+
+        // UI 刷新循环 —— 消费队列 + 更新状态
+        _ = UiRefreshLoop();
     }
 
-    private async Task UiRefreshLoop(CancellationToken ct)
+    private async Task UiRefreshLoop()
     {
-        while (!ct.IsCancellationRequested)
+        while (_poller.IsRunning)
         {
             try
             {
-                await Task.Delay(200, ct);
+                await Task.Delay(200);
 
-                if (_pipeline != null)
-                {
-                    QueueSize = _pipeline.QueueCount;
-                    PipelineStatus = $"运行中 | 队列: {QueueSize}/100";
-                }
+                PipelineStatus = $"运行中 | 队列: {_poller.QueueSize}/100";
 
-                while (_pipeline?.ResultQueue.TryDequeue(out var values) == true)
+                while (_poller.TryDequeue(out var values) && values != null)
                 {
                     foreach (var tagVm in Tags)
                         if (values.TryGetValue(tagVm.TagName, out var val))
                             tagVm.UpdateValue(val);
                 }
             }
-            catch (OperationCanceledException) { break; }
+            catch (Exception) { break; }
         }
     }
 

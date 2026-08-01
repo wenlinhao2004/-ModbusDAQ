@@ -10,7 +10,8 @@ public class TagConfig
     public string RegisterType { get; set; } = string.Empty; // Modbus 数据区: HR / IR / Coil / DI
     public string NodeId { get; set; } = string.Empty;      // OPC UA NodeId (如 "ns=2;s=Temperature")
     public int DbNumber { get; set; } = 1;                 // S7: DB 块编号
-    public int ByteOffset { get; set; } = 0;               // S7: DB 块内字节偏移
+    public int ByteOffset { get; set; } = 0;               // S7: 字节偏移
+    public string S7Area { get; set; } = "DB";              // S7: 存储区 I/Q/M/DB
     public string S7DataType { get; set; } = "REAL";       // S7: 数据类型 (BOOL/BYTE/INT/DINT/REAL)
     public int BitOffset { get; set; } = 0;                // S7: BOOL 类型时的位偏移 (0-7)
     public string Unit { get; set; } = string.Empty;        // 单位，如 "℃"、"MPa"

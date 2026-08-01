@@ -6,6 +6,7 @@ namespace IndustrialDAQ.Services;
 /// <summary>
 /// Siemens S7 协议驱动 —— 基于 S7NetPlus
 /// 支持 S7-200/300/400/1200/1500 系列 PLC
+/// 支持 I/Q/M/DB 四个存储区读写
 ///
 /// 面试要点:
 ///   - S7comm 是西门子私有协议，基于 ISO-on-TCP (RFC 1006)，默认端口 102
@@ -112,9 +113,11 @@ public class S7Driver : IDeviceDriver
                 try
                 {
                     var byteCount = GetByteCount(tag.S7DataType);
+                    var area = GetArea(tag.S7Area);
+                    var dbNumber = tag.S7Area == "DB" ? tag.DbNumber : 0;
                     var rawBytes = _plc.ReadBytes(
-                        S7.Net.DataType.DataBlock,
-                        tag.DbNumber,
+                        area,
+                        dbNumber,
                         tag.ByteOffset,
                         byteCount);
 
@@ -150,8 +153,8 @@ public class S7Driver : IDeviceDriver
 
             await Task.Run(() =>
                 _plc.WriteBytes(
-                    S7.Net.DataType.DataBlock,
-                    tag.DbNumber,
+                    GetArea(tag.S7Area),
+                    tag.S7Area == "DB" ? tag.DbNumber : 0,
                     tag.ByteOffset,
                     bytes.Take(byteCount).ToArray()));
 
@@ -166,6 +169,16 @@ public class S7Driver : IDeviceDriver
     }
 
     // ==================== 字节操作 ====================
+
+    /// <summary>S7Area 字符串 → S7.Net.DataType 枚举</summary>
+    private static S7.Net.DataType GetArea(string s7Area) => s7Area switch
+    {
+        "I"  => S7.Net.DataType.Input,
+        "Q"  => S7.Net.DataType.Output,
+        "M"  => S7.Net.DataType.Memory,
+        "DB" => S7.Net.DataType.DataBlock,
+        _    => S7.Net.DataType.DataBlock
+    };
 
     /// <summary>根据 S7 数据类型返回所需字节数</summary>
     private static int GetByteCount(string dataType) => dataType switch
