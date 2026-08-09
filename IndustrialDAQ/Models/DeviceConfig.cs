@@ -5,6 +5,9 @@ namespace IndustrialDAQ.Models;
 /// </summary>
 public class DeviceConfig
 {
+    /// <summary>数据库主键（从库读时回填；JSON 里没有这个字段，默认 0）</summary>
+    public long DbId { get; set; }
+
     public string DeviceId { get; set; } = "";
     public string DeviceName { get; set; } = "";
     public string Protocol { get; set; } = "ModbusTCP";

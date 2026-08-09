@@ -9,13 +9,13 @@ public class AlarmService
 {
     private readonly HashSet<string> _activeAlarms = new(); // 防止重复报警
 
-    public event Action<AlarmRecord>? OnAlarm;
-    public event Action<string>? OnAlarmClear;
+    public event Action<AlarmItem>? OnAlarm;
+    public event Action<long, string>? OnAlarmClear; // 带设备Id：同一点位名可能出现在多台设备
 
     /// <summary>检查所有点位是否越限</summary>
-    public List<AlarmRecord> CheckLimits(List<TagConfig> tags, Dictionary<string, double> values)
+    public List<AlarmItem> CheckLimits(long deviceId, string deviceName, List<TagConfig> tags, Dictionary<string, double> values)
     {
-        var alarms = new List<AlarmRecord>();
+        var alarms = new List<AlarmItem>();
 
         foreach (var tag in tags)
         {
@@ -24,12 +24,17 @@ public class AlarmService
             bool isHigh = val > tag.HighLimit;
             bool isLow = val < tag.LowLimit;
 
+            // 防重复去重键：设备Id + 点位名（两台设备可能有同名点位）
+            var key = $"{deviceId}:{tag.Name}";
+
             if (isHigh || isLow)
             {
-                if (_activeAlarms.Add(tag.Name)) // 新的报警，防止重复
+                if (_activeAlarms.Add(key)) // 新的报警，防止重复
                 {
-                    var record = new AlarmRecord
+                    var record = new AlarmItem
                     {
+                        DeviceId = deviceId,
+                        DeviceName = deviceName,
                         TagName = tag.Name,
                         Value = val,
                         Limit = isHigh ? tag.HighLimit : tag.LowLimit,
@@ -42,23 +47,11 @@ public class AlarmService
             }
             else
             {
-                if (_activeAlarms.Remove(tag.Name))
-                    OnAlarmClear?.Invoke(tag.Name);
+                if (_activeAlarms.Remove(key))
+                    OnAlarmClear?.Invoke(deviceId, tag.Name);
             }
         }
 
         return alarms;
     }
-}
-
-/// <summary>
-/// 报警记录
-/// </summary>
-public class AlarmRecord
-{
-    public string TagName { get; set; } = string.Empty;
-    public double Value { get; set; }
-    public double Limit { get; set; }
-    public string Type { get; set; } = string.Empty;
-    public string Time { get; set; } = string.Empty;
 }

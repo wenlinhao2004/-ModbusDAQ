@@ -3,6 +3,8 @@ using System.IO.Ports;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using IndustrialDAQ.Data.Entities;
+using IndustrialDAQ.Data.Repositories;
 using IndustrialDAQ.Models;
 using IndustrialDAQ.Services;
 using OxyPlot;
@@ -16,9 +18,10 @@ public partial class MainViewModel : ObservableObject
     private readonly AlarmService _alarm = new();
     private readonly SerialPortService _serialPort = new();
     private readonly SettingsService _settings;
-    private DataLogger? _logger;
-
-    private DataLogger Logger => _logger ??= new DataLogger("modbus_data.db");
+    private readonly ITagRecordRepository _repository;
+    private readonly IAlarmRepository _alarmRepository;
+    private readonly IDeviceRepository _deviceRepository;
+    private readonly IOperationLogRepository _opLogRepository;
 
     // ==================== 设备管理 ====================
 
@@ -48,7 +51,7 @@ public partial class MainViewModel : ObservableObject
 
     // 聚合
     public ObservableCollection<TagViewModel> Tags { get; } = new();
-    public ObservableCollection<AlarmRecord> Alarms { get; } = new();
+    public ObservableCollection<AlarmItem> Alarms { get; } = new();
     public ObservableCollection<string> Logs { get; } = new();
     public ObservableCollection<HistoryRecord> HistoryRecords { get; } = new();
     public List<string> AvailablePorts => SerialPortService.GetAvailablePorts().ToList();
@@ -56,7 +59,6 @@ public partial class MainViewModel : ObservableObject
     // 数据库状态
     [ObservableProperty] private string _dbStatus = "数据库未连接";
     [ObservableProperty] private long _dbRecordCount;
-    [ObservableProperty] private long _dbFileSizeKb;
     [ObservableProperty] private string _selectedHistoryTag = "全部";
     [ObservableProperty] private int _historyRecordCount;
 
@@ -70,16 +72,22 @@ public partial class MainViewModel : ObservableObject
     };
     private int _colorIndex;
 
-    public MainViewModel()
+    public MainViewModel(ITagRecordRepository repository, IAlarmRepository alarmRepository,
+        IDeviceRepository deviceRepository, IOperationLogRepository opLogRepository)
     {
+        _repository = repository;
+        _alarmRepository = alarmRepository;
+        _deviceRepository = deviceRepository;
+        _opLogRepository = opLogRepository;
+
         // 加载设置
         _settings = SettingsService.Load();
         IpAddress = _settings.IpAddress;
         ComPort = _settings.ComPort;
         BaudRate = _settings.BaudRate;
 
-        // 加载设备配置
-        LoadDevices();
+        // 加载设备配置（从数据库读，首次自动从 JSON 导入）
+        _ = LoadDevicesAsync();
 
         // 图表
         PlotModel = new PlotModel { Title = "实时数据趋势" };
@@ -94,12 +102,49 @@ public partial class MainViewModel : ObservableObject
             MajorGridlineStyle = LineStyle.Solid, MinorGridlineStyle = LineStyle.Dot
         });
 
-        // 报警回调
-        _alarm.OnAlarm += record => Application.Current.Dispatcher.Invoke(() =>
+        // 报警回调 —— 同一个事件，两个订阅者：报警面板（显示）+ 数据库（落库）
+        _alarm.OnAlarm += record => Application.Current.Dispatcher.Invoke(async () =>
         {
             Alarms.Insert(0, record);
             if (Alarms.Count > 200) Alarms.RemoveAt(Alarms.Count - 1);
             AlarmCount = Alarms.Count.ToString();
+
+            try
+            {
+                // 落库并回填数据库生成的 Id（确认报警时靠它精确指认）
+                record.Id = await _alarmRepository.InsertAlarmAsync(new AlarmRecord
+                {
+                    DeviceId = record.DeviceId,   // 外键：指认这是哪台设备的报警
+                    DeviceName = record.DeviceName,
+                    TagName = record.TagName,
+                    Value = record.Value,
+                    Limit = record.Limit,
+                    Type = record.Type,
+                    AlarmTime = DateTime.Now
+                });
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[DB] 报警写入失败: {ex.Message}");
+            }
+        });
+
+        // 报警恢复回调 —— 数据库补恢复时间 + 面板标记"已恢复"
+        _alarm.OnAlarmClear += (deviceId, tagName) => Application.Current.Dispatcher.Invoke(async () =>
+        {
+            try
+            {
+                await _alarmRepository.RecoverAlarmAsync(deviceId, tagName, DateTime.Now);
+
+                // 面板上找到该设备+点位最近一条未恢复的报警，标绿"已恢复"
+                var item = Alarms.FirstOrDefault(a => a.DeviceId == deviceId
+                    && a.TagName == tagName && !a.IsRecovered);
+                if (item != null) item.IsRecovered = true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[DB] 报警恢复更新失败: {ex.Message}");
+            }
         });
 
         _serialPort.OnStatusChanged += msg =>
@@ -119,51 +164,78 @@ public partial class MainViewModel : ObservableObject
 
     // ==================== 设备加载 ====================
 
-    private void LoadDevices()
+    private async Task LoadDevicesAsync()
     {
-        var configs = DeviceConfigLoader.Load();
-        foreach (var cfg in configs)
+        try
         {
-            DeviceViewModel device;
-            try
+            // 先查数据库：Devices 表里有没有设备
+            var configs = await _deviceRepository.GetConfigsAsync();
+
+            // 表是空的 = 第一次启动 → 把 devices.json 搬进数据库，再查一次
+            if (configs.Count == 0)
             {
-                device = new DeviceViewModel(cfg);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"加载设备 '{cfg.DeviceName}' 失败:\n{ex.Message}\n\n" +
-                    $"堆栈: {ex.StackTrace}",
-                    "设备加载错误", MessageBoxButton.OK, MessageBoxImage.Error);
-                continue;
+                await _deviceRepository.ImportFromJsonAsync();
+                configs = await _deviceRepository.GetConfigsAsync();
             }
 
-            // 转发数据事件
-            device.OnDataReceived += values =>
-                Application.Current.Dispatcher.Invoke(() => OnDeviceData(device, values));
-
-            device.OnLog += msg =>
-                Application.Current.Dispatcher.Invoke(() =>
+            foreach (var cfg in configs)
+            {
+                DeviceViewModel device;
+                try
                 {
-                    Logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {msg}");
-                    if (Logs.Count > 200) Logs.RemoveAt(Logs.Count - 1);
-                });
+                    device = new DeviceViewModel(cfg);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"加载设备 '{cfg.DeviceName}' 失败:\n{ex.Message}\n\n" +
+                        $"堆栈: {ex.StackTrace}",
+                        "设备加载错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                    continue;
+                }
 
-            device.OnError += ex =>
-                Application.Current.Dispatcher.Invoke(() =>
-                    Logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] 错误: {ex.Message}"));
+                // 转发数据事件
+                device.OnDataReceived += values =>
+                    Application.Current.Dispatcher.Invoke(async () => await OnDeviceData(device, values));
 
-            Devices.Add(device);
+                device.OnLog += msg =>
+                    Application.Current.Dispatcher.Invoke(() =>
+                    {
+                        Logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {msg}");
+                        if (Logs.Count > 200) Logs.RemoveAt(Logs.Count - 1);
+                    });
+
+                device.OnError += ex =>
+                    Application.Current.Dispatcher.Invoke(() =>
+                        Logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] 错误: {ex.Message}"));
+
+                // 加入下拉框列表（这行是设备显示的入口，别漏）
+                Devices.Add(device);
+            }
+            SelectedDevice = Devices.FirstOrDefault();
         }
-        SelectedDevice = Devices.FirstOrDefault();
+        catch (Exception ex)
+        {
+            // 数据库读配置失败：弹窗告知，程序还能开（只是没设备可连）
+            MessageBox.Show($"从数据库加载设备失败: {ex.Message}", "错误",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
-    private void OnDeviceData(DeviceViewModel device, Dictionary<string, double> values)
+    private async Task OnDeviceData(DeviceViewModel device, Dictionary<string, double> values)
     {
         var now = DateTime.Now;
 
-        // 报警 + 入库
-        _alarm.CheckLimits(device.TagConfigs, values);
-        Logger.InsertBatch(values);
+        // 报警 + 入库（带设备Id：报警落库时挂外键）
+        _alarm.CheckLimits(device.DbId, device.DeviceName, device.TagConfigs, values);
+        try
+        {
+            await _repository.InsertBatchAsync(values);
+        }
+        catch (Exception ex)
+        {
+            // 数据库异常不影响采集显示，记录后继续
+            System.Diagnostics.Debug.WriteLine($"[DB] 写入失败: {ex.Message}");
+        }
 
         // 更新 UI
         foreach (var tagVm in Tags)
@@ -192,7 +264,7 @@ public partial class MainViewModel : ObservableObject
         PlotModel.InvalidatePlot(true);
 
         LogCount = (int.TryParse(LogCount, out var c) ? c : 0) + 1 + "";
-        RefreshDbStatus();
+        await RefreshDbStatusAsync();
     }
 
     private void RefreshWritableTags()
@@ -203,6 +275,24 @@ public partial class MainViewModel : ObservableObject
                 if (tag.Name is "电机转速" or "阀门开度")
                     WritableTags.Add(tag);
         SelectedWriteTag = WritableTags.FirstOrDefault();
+    }
+
+    // ==================== 操作日志 ====================
+
+    /// <summary>
+    /// 记一条操作日志（审计留痕）。统一收口：数据库出问题只 Debug 输出，不影响用户操作
+    /// 现在还没登录功能，操作人先记默认管理员 "admin"
+    /// </summary>
+    private async Task LogAsync(string action, string target, string detail = "")
+    {
+        try
+        {
+            await _opLogRepository.AddAsync("admin", action, target, detail);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[DB] 操作日志写入失败: {ex.Message}");
+        }
     }
 
     // ==================== 配置持久化 ====================
@@ -226,6 +316,7 @@ public partial class MainViewModel : ObservableObject
         {
             await SelectedDevice.DisconnectAsync();
             RemoveDeviceTags(SelectedDevice);
+            await LogAsync("断开设备", SelectedDevice.DeviceName, SelectedProtocol);
             return;
         }
 
@@ -276,7 +367,8 @@ public partial class MainViewModel : ObservableObject
         }
 
         AddDeviceTags(SelectedDevice);
-        RefreshDbStatus();
+        await LogAsync("连接设备", SelectedDevice.DeviceName, SelectedProtocol);
+        await RefreshDbStatusAsync();
     }
 
     private void AddDeviceTags(DeviceViewModel device)
@@ -295,10 +387,30 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ClearAlarms()
+    private async Task ClearAlarms()
     {
+        int count = Alarms.Count;
         Alarms.Clear();
         AlarmCount = "0";
+        await LogAsync("清除报警面板", "", $"{count} 条");
+    }
+
+    [RelayCommand]
+    private async Task AckAlarm(AlarmItem item)
+    {
+        if (item == null || item.IsAcked) return;
+
+        try
+        {
+            // 按 Id 精确指认那条记录，补上确认时间（AckTime 那个格子）
+            await _alarmRepository.AckAlarmAsync(item.Id, DateTime.Now);
+            item.IsAcked = true; // 面板上标记"已确认"
+            await LogAsync("确认报警", item.TagName, $"类型 {item.Type}");
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[DB] 报警确认失败: {ex.Message}");
+        }
     }
 
     [RelayCommand]
@@ -312,21 +424,24 @@ public partial class MainViewModel : ObservableObject
         WriteStatus = ok
             ? $"✓ 已写入 {SelectedWriteTag.Name} = {value} {SelectedWriteTag.Unit}"
             : "✗ 写入失败";
+        if (ok)
+            await LogAsync("写入点位", $"{SelectedDevice.DeviceName}.{SelectedWriteTag.Name}",
+                $"值 {value} {SelectedWriteTag.Unit}");
     }
 
     [RelayCommand]
-    private void QueryHistory()
+    private async Task QueryHistory()
     {
         var tag = SelectedHistoryTag == "全部" ? null : SelectedHistoryTag;
-        var records = Logger.QueryHistory(tag, limit: 500);
+        var records = await _repository.QueryHistoryAsync(tag, limit: 500);
         HistoryRecords.Clear();
         foreach (var r in records) HistoryRecords.Add(r);
         HistoryRecordCount = HistoryRecords.Count;
-        RefreshDbStatus();
+        await RefreshDbStatusAsync();
     }
 
     [RelayCommand]
-    private void ExportCsv()
+    private async Task ExportCsv()
     {
         if (HistoryRecords.Count == 0)
         {
@@ -334,13 +449,13 @@ public partial class MainViewModel : ObservableObject
             return;
         }
         DataExporter.ExportToCsv(HistoryRecords.ToList());
+        await LogAsync("导出历史数据", "", $"{HistoryRecords.Count} 条");
     }
 
-    private void RefreshDbStatus()
+    private async Task RefreshDbStatusAsync()
     {
-        DbRecordCount = Logger.GetRecordCount();
-        DbFileSizeKb = Logger.GetFileSizeKb();
-        DbStatus = $"SQLite | {DbRecordCount:N0} 条 | {DbFileSizeKb:N0} KB";
+        DbRecordCount = await _repository.GetRecordCountAsync();
+        DbStatus = $"SQL Server | {DbRecordCount:N0} 条";
     }
 
     [RelayCommand] private void RefreshPorts()
@@ -366,6 +481,5 @@ public partial class MainViewModel : ObservableObject
         _serialPort.Dispose();
         foreach (var dev in Devices)
             dev.Dispose();
-        _logger?.Dispose();
     }
 }

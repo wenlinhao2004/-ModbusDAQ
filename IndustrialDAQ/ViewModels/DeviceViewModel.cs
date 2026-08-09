@@ -13,6 +13,7 @@ public partial class DeviceViewModel : ObservableObject, IDisposable
     private IDeviceDriver _driver;
     private readonly DevicePoller _poller = new();
 
+    public long DbId { get; set; }
     public string DeviceId { get; set; }
     public string DeviceName { get; set; } = "";
     public string Protocol { get; set; } = "";
@@ -49,6 +50,7 @@ public partial class DeviceViewModel : ObservableObject, IDisposable
 
     public DeviceViewModel(DeviceConfig config)
     {
+        DbId = config.DbId; // 数据库主键，报警落库时当外键用
         DeviceId = config.DeviceId;
         DeviceName = config.DeviceName;
         Protocol = config.Protocol;
@@ -58,6 +60,12 @@ public partial class DeviceViewModel : ObservableObject, IDisposable
         TagConfigs = config.Tags;
         foreach (var tag in TagConfigs)
             Tags.Add(new TagViewModel(tag));
+
+        // 事件监听只挂一次（在"出生"时挂好）
+        // 以前挂在 StartPipeline 里：每连接一次多挂一套，断开重连后日志/数据全翻倍
+        _poller.OnDataReceived += values => OnDataReceived?.Invoke(values);
+        _poller.OnLog += msg => OnLog?.Invoke($"[{DeviceName}] {msg}");
+        _poller.OnError += ex => OnError?.Invoke(ex);
     }
 
     /// <summary>切换协议（重建驱动）</summary>
@@ -114,12 +122,7 @@ public partial class DeviceViewModel : ObservableObject, IDisposable
 
     private void StartPipeline()
     {
-        // 订阅调度器事件 —— 带上设备名前缀
-        _poller.OnDataReceived += values => OnDataReceived?.Invoke(values);
-        _poller.OnLog += msg => OnLog?.Invoke($"[{DeviceName}] {msg}");
-        _poller.OnError += ex => OnError?.Invoke(ex);
-
-        // 启动轮询
+        // 启动轮询（事件监听已在构造函数挂好，这里只管启动）
         _poller.Start(_driver, TagConfigs, 1000);
 
         PipelineStatus = "运行中";

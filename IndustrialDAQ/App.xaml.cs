@@ -1,5 +1,6 @@
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
+using IndustrialDAQ.Data.Repositories;
 using IndustrialDAQ.ViewModels;
 
 namespace IndustrialDAQ;
@@ -16,6 +17,11 @@ public partial class App : Application
         {
             var services = new ServiceCollection();
 
+            // 数据访问层（仓储单例，首次解析时自动建库建表）
+            services.AddSingleton<ITagRecordRepository, TagRecordRepository>();
+            services.AddSingleton<IAlarmRepository, AlarmRepository>();
+            services.AddSingleton<IDeviceRepository, DeviceRepository>();
+            services.AddSingleton<IOperationLogRepository, OperationLogRepository>();
             services.AddSingleton<MainViewModel>();
             services.AddTransient<MainWindow>();
 

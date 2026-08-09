@@ -45,7 +45,14 @@ IndustrialDAQ/
     │   ├── TagConfig.cs                    # 数据点位模型（Modbus / OPC UA / S7 三合一）
     │   ├── DeviceConfig.cs                 # 设备配置模型
     │   ├── DeviceConfigLoader.cs           # 从 devices.json 加载设备列表
-    │   └── TagConfigLoader.cs              # 从 tagconfigs.json 加载独立点位配置
+    │   ├── TagConfigLoader.cs              # 从 tagconfigs.json 加载独立点位配置
+    │   └── HistoryRecord.cs                # 历史记录 UI 模型（历史查询/CSV 导出）
+    ├── Data/
+    │   ├── AppDbContext.cs                 # EF Core 数据库上下文（SQL Server）
+    │   ├── Entities/TagRecord.cs           # 点位记录实体（对应表 TagRecords）
+    │   └── Repositories/                   # 仓储模式：接口 + EF Core 实现
+    │       ├── ITagRecordRepository.cs     # 数据访问接口（ViewModel 只依赖接口）
+    │       └── TagRecordRepository.cs      # SQL Server 实现（短生命周期 DbContext）
     ├── ViewModels/
     │   ├── MainViewModel.cs                # 主视图模型（UI 绑定 + 命令 + 报警/日志/图表聚合）
     │   ├── DeviceViewModel.cs              # 单设备视图模型（驱动 + 管道 + 点位 完整生命周期）
@@ -58,7 +65,6 @@ IndustrialDAQ/
         ├── SerialPortAdapter.cs            # SerialPort → NModbus IStreamResource 适配器
         ├── SerialPortService.cs            # 独立串口调试服务（后台异步接收）
         ├── DataPipeline.cs                 # 泛型生产者-消费者多线程管道
-        ├── DataLogger.cs                   # SQLite 数据持久化（事务批量写入 + 索引查询）
         ├── AlarmService.cs                 # 报警检测引擎（越限判断 + HashSet 去重）
         ├── DataExporter.cs                 # CSV 导出（GB2312 编码）
         └── SettingsService.cs              # 用户配置 JSON 读写
@@ -71,6 +77,7 @@ IndustrialDAQ/
 - Windows 10 / 11
 - [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - Visual Studio 2022（推荐）或 VS Code
+- SQL Server（默认实例即可，连接串在 `datasource.json`，数据库与表首次启动自动创建）
 
 ### 构建运行
 
@@ -112,7 +119,7 @@ devices.json → DeviceConfigLoader → DeviceViewModel (每个设备独立)
 多个设备并发采集:
   DeviceViewModel.OnDataReceived → MainViewModel.OnDeviceData
     ├── AlarmService.CheckLimits     → 报警记录 + UI 通知
-    ├── DataLogger.InsertBatch       → SQLite 事务写入
+    ├── TagRecordRepository.InsertBatchAsync → EF Core + SQL Server 批量入库
     ├── TagViewModel.UpdateValue     → 实时数据表格刷新
     └── OxyPlot LineSeries           → 趋势图更新
 ```
@@ -206,5 +213,5 @@ devices.json → DeviceConfigLoader → DeviceViewModel (每个设备独立)
 6. **`AlarmService.cs`** — `HashSet<string>` 怎样做到"同一个标签只报一次警"？报警恢复后怎么重新允许报警？
 7. **`DeviceViewModel.cs`** — 工厂方法 `CreateDriver` 为什么放在 ViewModel 而不是 App.xaml.cs 的 DI 容器里？
 8. **`MainViewModel.cs`** — 多设备场景下，图表怎么做到"按设备名+标签名自动分色"？设备和图表的生命周期关系？
-9. **`DataLogger.cs`** — SQLite 事务批量写入的好处？为什么不每行单独 INSERT？
+9. **`TagRecordRepository.cs`** — EF Core 每次操作创建短生命周期 DbContext 的原因？仓储模式让 ViewModel 只依赖接口的好处？为什么不直接用 EF Core 替代 SQL 手写？
 10. **`SerialPortAdapter.cs`** — 适配器模式在这解决了什么问题？（NModbus 不认识 .NET 的 SerialPort）

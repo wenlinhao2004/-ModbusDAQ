@@ -196,15 +196,51 @@
                                     <DataTemplate>
                                         <Border Padding="4,3" Margin="0,0,0,2" CornerRadius="3"
                                                 Background="#FFF0F0">
-                                            <StackPanel>
-                                                <TextBlock FontSize="12" FontWeight="Bold" Text="{Binding TagName}"/>
-                                                <TextBlock FontSize="11" Foreground="Red">
-                                                    <Run Text="{Binding Type, StringFormat={}{0}:}"/>
-                                                    <Run Text="{Binding Value, StringFormat={}{0:F2}}"/>
-                                                    <Run Text=" (限值 "/><Run Text="{Binding Limit, StringFormat={}{0:F2}}"/><Run Text=")"/>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding Time}" FontSize="10" Foreground="Gray"/>
-                                            </StackPanel>
+                                            <DockPanel>
+                                                <!-- 确认按钮：点完变"✓已确认"并禁用 -->
+                                                <Button DockPanel.Dock="Right" Width="64" Height="22"
+                                                        FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                        Command="{Binding DataContext.AckAlarmCommand,
+                                                                  RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                        CommandParameter="{Binding}">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button">
+                                                            <Setter Property="Content" Value="确认"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsAcked}" Value="True">
+                                                                    <Setter Property="Content" Value="✓ 已确认"/>
+                                                                    <Setter Property="IsEnabled" Value="False"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <StackPanel>
+                                                    <TextBlock FontSize="12" FontWeight="Bold" Text="{Binding TagName}"/>
+                                                    <TextBlock FontSize="11" Foreground="Red">
+                                                        <Run Text="{Binding Type, StringFormat={}{0}:}"/>
+                                                        <Run Text="{Binding Value, StringFormat={}{0:F2}}"/>
+                                                        <Run Text=" (限值 "/><Run Text="{Binding Limit, StringFormat={}{0:F2}}"/><Run Text=")"/>
+                                                    </TextBlock>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding Time}" FontSize="10" Foreground="Gray"/>
+                                                        <!-- 已恢复标记：默认隐藏，数值回到限值内才显示 -->
+                                                        <TextBlock Text=" ✓ 已恢复" FontSize="10" FontWeight="Bold"
+                                                                   Foreground="Green">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsRecovered}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </DockPanel>
                                         </Border>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>

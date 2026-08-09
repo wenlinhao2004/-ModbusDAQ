@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Text;
+using IndustrialDAQ.Models;
 
 namespace IndustrialDAQ.Services;
 
