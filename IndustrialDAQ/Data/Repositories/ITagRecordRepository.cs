@@ -1,3 +1,4 @@
+using IndustrialDAQ.Data.Entities;
 using IndustrialDAQ.Models;
 
 namespace IndustrialDAQ.Data.Repositories;
@@ -10,6 +11,9 @@ public interface ITagRecordRepository
 {
     /// <summary>批量写入（一次入库一批点位）</summary>
     Task InsertBatchAsync(Dictionary<string, double> values);
+
+    /// <summary>按实体自带时间戳批量写入（离线补传用，保留原始采集时间）</summary>
+    Task InsertBatchWithTimestampsAsync(List<TagRecord> records);
 
     /// <summary>历史数据查询（可按点位/时间过滤，按时间升序返回）</summary>
     Task<List<HistoryRecord>> QueryHistoryAsync(string? tagName = null, int limit = 500,

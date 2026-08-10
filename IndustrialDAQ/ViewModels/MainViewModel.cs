@@ -22,6 +22,7 @@ public partial class MainViewModel : ObservableObject
     private readonly IAlarmRepository _alarmRepository;
     private readonly IDeviceRepository _deviceRepository;
     private readonly IOperationLogRepository _opLogRepository;
+    private readonly IOfflineCacheService _offlineCache;
 
     // ==================== 设备管理 ====================
 
@@ -37,6 +38,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _logIntervalText = "1000";
     [ObservableProperty] private string _logCount = "0";
     [ObservableProperty] private string _alarmCount = "0";
+    [ObservableProperty] private int _cachedRecordCount;
 
     // 串口
     [ObservableProperty] private string _comPort = "COM1";
@@ -73,12 +75,14 @@ public partial class MainViewModel : ObservableObject
     private int _colorIndex;
 
     public MainViewModel(ITagRecordRepository repository, IAlarmRepository alarmRepository,
-        IDeviceRepository deviceRepository, IOperationLogRepository opLogRepository)
+        IDeviceRepository deviceRepository, IOperationLogRepository opLogRepository,
+        IOfflineCacheService offlineCache)
     {
         _repository = repository;
         _alarmRepository = alarmRepository;
         _deviceRepository = deviceRepository;
         _opLogRepository = opLogRepository;
+        _offlineCache = offlineCache;
 
         // 加载设置
         _settings = SettingsService.Load();
@@ -151,6 +155,29 @@ public partial class MainViewModel : ObservableObject
             Application.Current.Dispatcher.Invoke(() => SerialStatus = msg);
 
         PropertyChanged += (_, _) => SaveSettings();
+
+        // 缓存/补传日志 → UI 日志面板
+        _offlineCache.OnLog += msg => Application.Current.Dispatcher.Invoke(() =>
+            Logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] [离线缓存] {msg}"));
+
+        // 启动补传：上次退出前可能留有积压，开机后等数据库就绪，顺手补上
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(2000); // 等 SQL Server 连接就绪
+                if (_offlineCache.HasPendingData)
+                {
+                    await _offlineCache.FlushAsync();
+                    CachedRecordCount = await _offlineCache.GetCachedCountAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                // SQL Server 没起来：数据还在 SQLite 里，下次采集成功时会触发补传
+                System.Diagnostics.Debug.WriteLine($"[OfflineCache] 启动补传失败: {ex.Message}");
+            }
+        });
     }
 
     partial void OnSelectedDeviceChanged(DeviceViewModel? value)
@@ -226,15 +253,24 @@ public partial class MainViewModel : ObservableObject
         var now = DateTime.Now;
 
         // 报警 + 入库（带设备Id：报警落库时挂外键）
-        _alarm.CheckLimits(device.DbId, device.DeviceName, device.TagConfigs, values);
+        _alarm.CheckLimits(device.DbId, device.DeviceName, device.TagConfigs, values);// 报警
         try
         {
-            await _repository.InsertBatchAsync(values);
+            await _repository.InsertBatchAsync(values); // 先写刚采集的新数据
+
+            // 有积压才补传（正常时 _hasData=false，这一行直接跳过，零开销）
+            if (_offlineCache.HasPendingData)
+            {
+                await _offlineCache.FlushAsync(); // 再补之前断库期间的旧数据
+                CachedRecordCount = await _offlineCache.GetCachedCountAsync();
+            }
         }
         catch (Exception ex)
         {
-            // 数据库异常不影响采集显示，记录后继续
-            System.Diagnostics.Debug.WriteLine($"[DB] 写入失败: {ex.Message}");
+            // 数据库异常不影响采集显示：本轮数据暂存 SQLite，恢复后自动补传
+            System.Diagnostics.Debug.WriteLine($"[DB] 写入失败，已缓存到本地: {ex.Message}");
+            await _offlineCache.CacheAsync(values, DateTime.Now);
+            CachedRecordCount += values.Count;
         }
 
         // 更新 UI

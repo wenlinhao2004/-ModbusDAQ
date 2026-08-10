@@ -376,6 +376,21 @@
                     <Run Text="{Binding DbStatus}" Foreground="#007ACC"/>
                     <Run Text="  |  采集计数: "/>
                     <Run Text="{Binding LogCount}" FontWeight="Bold"/>
+                    <Run Text="  |  离线缓存: "/>
+                    <Run Text="{Binding CachedRecordCount}" FontWeight="Bold">
+                        <Run.Style>
+                            <Style TargetType="Run">
+                                <!-- 默认红色：有积压待补传 -->
+                                <Setter Property="Foreground" Value="#C62828"/>
+                                <Style.Triggers>
+                                    <!-- 积压为 0：正常状态绿色 -->
+                                    <DataTrigger Binding="{Binding CachedRecordCount}" Value="0">
+                                        <Setter Property="Foreground" Value="#2E7D32"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Run.Style>
+                    </Run>
                 </TextBlock>
             </StatusBarItem>
         </StatusBar>

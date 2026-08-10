@@ -82,7 +82,7 @@ public class DataPipeline<T> : IDisposable
                 foreach (var item in _workQueue.GetConsumingEnumerable(token))
                 {
                     consumerAction(item); // 触发事件数据处理
-                    ResultQueue.Enqueue(item);
+                    ResultQueue.Enqueue(item);// 处理后的结果入队，供 UI 线程安全消费
                 }
             }
             catch (OperationCanceledException) { }

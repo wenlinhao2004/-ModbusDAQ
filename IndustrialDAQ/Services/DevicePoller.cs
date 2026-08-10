@@ -37,7 +37,7 @@ public class DevicePoller : IDisposable
     /// <param name="driver">设备驱动（已连接）</param>
     /// <param name="tags">所有配置点位</param>
     /// <param name="intervalMs">采集间隔（毫秒）</param>
-    public void Start(IDeviceDriver driver, List<TagConfig> tags, int intervalMs = 1000)
+    public void Start(IDeviceDriver driver, List<TagConfig> tags, int intervalMs = 1000) // 采集间隔默认 1 秒
     {
         if (IsRunning) return;
 
@@ -49,44 +49,44 @@ public class DevicePoller : IDisposable
             : tags;
 
         _pipeline = new DataPipeline<Dictionary<string, double>>();
-        _pipeline.OnLog += msg => OnLog?.Invoke(msg);
-        _pipeline.OnError += ex => OnError?.Invoke(ex);
+        _pipeline.OnLog += msg => OnLog?.Invoke(msg);// 转发日志事件
+        _pipeline.OnError += ex => OnError?.Invoke(ex);// 转发异常事件
 
-        var capturedDriver = driver;
-        var capturedTags = pollTags;
+        var capturedDriver = driver;// 捕获闭包变量，避免 lambda 内部引用外部变量导致的潜在问题
+        var capturedTags = pollTags;// 捕获闭包变量，避免 lambda 内部引用外部变量导致的潜在问题
 
         _pipeline.Start(
-            producerFunc: async (ct) =>
+            producerFunc: async (ct) =>   // 生产者函数：采集数据
             {
                 try
                 {
-                    return await capturedDriver.ReadAllTagsAsync(capturedTags);
+                    return await capturedDriver.ReadAllTagsAsync(capturedTags);// 采集数据
                 }
-                catch (Exception ex) when (!ct.IsCancellationRequested)
+                catch (Exception ex) when (!ct.IsCancellationRequested)// 捕获异常，尝试重连
                 {
                     OnLog?.Invoke($"连接断开: {ex.Message}");
 
-                    for (int attempt = 1; attempt <= 5; attempt++)
+                    for (int attempt = 1; attempt <= 5; attempt++)// 最多尝试 5 次重连
                     {
-                        if (ct.IsCancellationRequested) break;
+                        if (ct.IsCancellationRequested) break;// 如果取消了，就不再尝试重连
 
-                        await Task.Delay(attempt * 2000, ct);
-                        bool reconnected = await capturedDriver.ReconnectAsync();
-                        if (reconnected)
+                        await Task.Delay(attempt * 2000, ct);// 指数退避：2s, 4s, 6s, 8s, 10s
+                        bool reconnected = await capturedDriver.ReconnectAsync();// 尝试重连
+                        if (reconnected)                    // 如果重连成功，返回空数据，避免外部处理异常
                         {
-                            OnLog?.Invoke($"重连成功 (第 {attempt} 次)");
-                            return new Dictionary<string, double>();
+                            OnLog?.Invoke($"重连成功 (第 {attempt} 次)");// 记录日志
+                            return new Dictionary<string, double>();// 返回空数据，避免外部处理异常
                         }
                     }
                     throw;
                 }
             },
-            consumerAction: (values) =>
+            consumerAction: (values) =>   // 消费者函数：处理采集到的数据
             {
-                OnDataReceived?.Invoke(values);
+                OnDataReceived?.Invoke(values);// 触发事件，通知外部 ViewModel 更新 UI
             },
-            produceIntervalMs: intervalMs,
-            boundedCapacity: 100
+            produceIntervalMs: intervalMs,// 采集间隔
+            boundedCapacity: 100         // 队列容量
         );
 
         // UI 刷新循环

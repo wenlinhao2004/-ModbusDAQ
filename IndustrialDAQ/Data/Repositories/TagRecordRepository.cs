@@ -47,6 +47,24 @@ public class TagRecordRepository : ITagRecordRepository
         await db.SaveChangesAsync();
     }
 
+    /// <summary>按实体自带时间戳批量写入（离线补传用，保留原始采集时间，时序不乱）</summary>
+    public async Task InsertBatchWithTimestampsAsync(List<TagRecord> records)
+    {
+        using var db = new AppDbContext();
+        foreach (var record in records)
+        {
+            // 必须重建新实体：缓存实体带非 0 的 Id，直接 Add 会让 EF 显式插入自增列
+            // （SQL Server 会报 IDENTITY_INSERT 错误）。新实体 Id=0，数据库自行分配。
+            db.TagRecords.Add(new TagRecord
+            {
+                TagName = record.TagName,
+                Value = record.Value,
+                Timestamp = record.Timestamp
+            });
+        }
+        await db.SaveChangesAsync();
+    }
+
     public async Task<List<HistoryRecord>> QueryHistoryAsync(string? tagName = null, int limit = 500,
         DateTime? fromTime = null, DateTime? toTime = null)
     {

@@ -1,6 +1,7 @@
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using IndustrialDAQ.Data.Repositories;
+using IndustrialDAQ.Services;
 using IndustrialDAQ.ViewModels;
 
 namespace IndustrialDAQ;
@@ -22,6 +23,7 @@ public partial class App : Application
             services.AddSingleton<IAlarmRepository, AlarmRepository>();
             services.AddSingleton<IDeviceRepository, DeviceRepository>();
             services.AddSingleton<IOperationLogRepository, OperationLogRepository>();
+            services.AddSingleton<IOfflineCacheService, OfflineCacheService>();
             services.AddSingleton<MainViewModel>();
             services.AddTransient<MainWindow>();
 
