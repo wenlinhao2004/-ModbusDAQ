@@ -7,6 +7,7 @@ using IndustrialDAQ.Data.Entities;
 using IndustrialDAQ.Data.Repositories;
 using IndustrialDAQ.Models;
 using IndustrialDAQ.Services;
+using IndustrialDAQ.Views;
 using OxyPlot;
 using OxyPlot.Axes;
 using OxyPlot.Series;
@@ -22,7 +23,16 @@ public partial class MainViewModel : ObservableObject
     private readonly IAlarmRepository _alarmRepository;
     private readonly IDeviceRepository _deviceRepository;
     private readonly IOperationLogRepository _opLogRepository;
+    private readonly IUserRepository _userRepository;
     private readonly IOfflineCacheService _offlineCache;
+
+    // ==================== 当前登录用户 ====================
+
+    /// <summary>是不是管理员（工具栏"用户管理"按钮可见性 + 命令权限检查）</summary>
+    public bool IsAdmin => CurrentUser.IsAdmin;
+
+    /// <summary>工具栏显示当前是谁在操作</summary>
+    public string CurrentUserText => $"当前用户：{CurrentUser.DisplayName}（{(CurrentUser.IsAdmin ? "管理员" : "操作员")}）";
 
     // ==================== 设备管理 ====================
 
@@ -56,6 +66,7 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<AlarmItem> Alarms { get; } = new();
     public ObservableCollection<string> Logs { get; } = new();
     public ObservableCollection<HistoryRecord> HistoryRecords { get; } = new();
+    public ObservableCollection<OperationLogItem> OperationLogItems { get; } = new();
     public List<string> AvailablePorts => SerialPortService.GetAvailablePorts().ToList();
 
     // 数据库状态
@@ -76,12 +87,13 @@ public partial class MainViewModel : ObservableObject
 
     public MainViewModel(ITagRecordRepository repository, IAlarmRepository alarmRepository,
         IDeviceRepository deviceRepository, IOperationLogRepository opLogRepository,
-        IOfflineCacheService offlineCache)
+        IUserRepository userRepository, IOfflineCacheService offlineCache)
     {
         _repository = repository;
         _alarmRepository = alarmRepository;
         _deviceRepository = deviceRepository;
         _opLogRepository = opLogRepository;
+        _userRepository = userRepository;
         _offlineCache = offlineCache;
 
         // 加载设置
@@ -92,6 +104,9 @@ public partial class MainViewModel : ObservableObject
 
         // 加载设备配置（从数据库读，首次自动从 JSON 导入）
         _ = LoadDevicesAsync();
+
+        // 操作日志自动搬进来：打开"操作日志"标签就有数据，不用手点刷新
+        _ = RefreshOperationLogs();
 
         // 图表
         PlotModel = new PlotModel { Title = "实时数据趋势" };
@@ -317,13 +332,13 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// 记一条操作日志（审计留痕）。统一收口：数据库出问题只 Debug 输出，不影响用户操作
-    /// 现在还没登录功能，操作人先记默认管理员 "admin"
+    /// 操作人 = 当前登录用户（微概念①：台账记真实操作人，不再是写死的 "admin"）
     /// </summary>
     private async Task LogAsync(string action, string target, string detail = "")
     {
         try
         {
-            await _opLogRepository.AddAsync("admin", action, target, detail);
+            await _opLogRepository.AddAsync(CurrentUser.Username, action, target, detail);
         }
         catch (Exception ex)
         {
@@ -351,6 +366,7 @@ public partial class MainViewModel : ObservableObject
         if (SelectedDevice.IsConnected)
         {
             await SelectedDevice.DisconnectAsync();
+            _alarm.ResetDevice(SelectedDevice.DbId); // 撕掉报警小纸条：重连后超限会重新报警
             RemoveDeviceTags(SelectedDevice);
             await LogAsync("断开设备", SelectedDevice.DeviceName, SelectedProtocol);
             return;
@@ -425,10 +441,22 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ClearAlarms()
     {
-        int count = Alarms.Count;
-        Alarms.Clear();
-        AlarmCount = "0";
-        await LogAsync("清除报警面板", "", $"{count} 条");
+        // 清除规矩（皇上钦定）：只清"已确认"的报警；没确认的留在面板
+        // 有已确认的直接静默清掉（确认一个清一个）；一条都没确认时才弹提示
+        var unacked = Alarms.Where(a => !a.IsAcked).ToList();
+        var toClear = Alarms.Where(a => a.IsAcked).ToList();
+
+        if (toClear.Count == 0)
+        {
+            if (unacked.Count > 0)
+                MessageBox.Show($"有 {unacked.Count} 条报警未确认，请先确认再清除。",
+                    "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return; // 没有已确认的：一条都不清（或面板本来就空）
+        }
+
+        foreach (var a in toClear) Alarms.Remove(a);
+        AlarmCount = Alarms.Count.ToString();
+        await LogAsync("清除报警面板", "", $"{toClear.Count} 条");
     }
 
     [RelayCommand]
@@ -452,6 +480,12 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task WriteTag()
     {
+        // 权限检查（微概念⑦）：写设备是敏感操作，只放管理员过——按钮能藏，命令必须自己把关
+        if (!CurrentUser.IsAdmin)
+        {
+            WriteStatus = "无权限：只有管理员能写入点位";
+            return;
+        }
         if (SelectedWriteTag == null) { WriteStatus = "请选择要写入的点位"; return; }
         if (!double.TryParse(WriteValueText, out var value)) { WriteStatus = "请输入有效的数值"; return; }
         if (SelectedDevice == null || !SelectedDevice.IsConnected) { WriteStatus = "设备未连接"; return; }
@@ -477,8 +511,24 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task RefreshOperationLogs()
+    {
+        // 操作日志页：翻台账本，查最近 200 条（谁在什么时候干了什么）
+        var logs = await _opLogRepository.GetRecentAsync(200);
+        OperationLogItems.Clear();
+        foreach (var l in logs) OperationLogItems.Add(OperationLogItem.From(l));
+    }
+
+    [RelayCommand]
     private async Task ExportCsv()
     {
+        // 权限检查（微概念⑦）：导出带走数据，只放管理员
+        if (!CurrentUser.IsAdmin)
+        {
+            MessageBox.Show("无权限：只有管理员能导出历史数据。", "无权限",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         if (HistoryRecords.Count == 0)
         {
             MessageBox.Show("请先查询历史数据再导出。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -496,6 +546,17 @@ public partial class MainViewModel : ObservableObject
 
     [RelayCommand] private void RefreshPorts()
         => OnPropertyChanged(nameof(AvailablePorts));
+
+    [RelayCommand]
+    private void OpenUserManagement()
+    {
+        // 只有管理员能进"人事档案室"（按钮本身就只对管理员可见，命令再兜一层）
+        if (!CurrentUser.IsAdmin) return;
+
+        var window = new UserManagementWindow(_userRepository);
+        window.Owner = Application.Current.MainWindow;
+        window.ShowDialog();
+    }
 
     [RelayCommand]
     private void OpenSerial()

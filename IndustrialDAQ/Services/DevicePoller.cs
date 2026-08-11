@@ -19,6 +19,13 @@ public class DevicePoller : IDisposable
     private IDeviceDriver? _driver;
     private CancellationTokenSource? _timerCts;
 
+    // ==================== 看门狗 ====================
+    private DateTime _lastHeartbeat = DateTime.Now;       // 上次喂狗时间（成功采集一整圈 = 喂一次）
+    private Timer? _watchdogTimer;                        // 独立检查器：不跟采集线程走，自己定时醒
+
+    private const int WatchdogTimeoutSeconds = 60;        // 狗叫阈值：最长合法无喂狗时间(1s采集+30s重连=31s) + 余量
+    private const int WatchdogCheckIntervalMs = 10_000;   // 检查器多久醒一次
+
     public bool IsRunning => _pipeline?.IsRunning ?? false;
     public int QueueSize => _pipeline?.QueueCount ?? 0;
 
@@ -52,6 +59,13 @@ public class DevicePoller : IDisposable
         _pipeline.OnLog += msg => OnLog?.Invoke(msg);// 转发日志事件
         _pipeline.OnError += ex => OnError?.Invoke(ex);// 转发异常事件
 
+        // 转发 ModbusService 的诊断日志（NaN 路径的异常类型等）到 UI 日志面板
+        if (driver is ModbusService modbusService)
+        {
+            modbusService.OnLog -= ModbusOnLog;// 先摘掉旧的，避免 Stop 后再 Start 重复订阅
+            modbusService.OnLog += ModbusOnLog;
+        }
+
         var capturedDriver = driver;// 捕获闭包变量，避免 lambda 内部引用外部变量导致的潜在问题
         var capturedTags = pollTags;// 捕获闭包变量，避免 lambda 内部引用外部变量导致的潜在问题
 
@@ -60,7 +74,9 @@ public class DevicePoller : IDisposable
             {
                 try
                 {
-                    return await capturedDriver.ReadAllTagsAsync(capturedTags);// 采集数据
+                    var values = await capturedDriver.ReadAllTagsAsync(capturedTags);// 采集数据
+                    _lastHeartbeat = DateTime.Now;// 喂狗：成功采集一整圈 = 证明线程活着
+                    return values;
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)// 捕获异常，尝试重连
                 {
@@ -92,11 +108,17 @@ public class DevicePoller : IDisposable
         // UI 刷新循环
         _timerCts = new CancellationTokenSource();
         _ = UiRefreshLoop(_timerCts.Token);
+
+        // 看门狗：独立检查器，每 10 秒醒一次查喂狗时间（不跟采集循环走，采集线程卡死也能发现）
+        _watchdogTimer = new Timer(CheckWatchdog, null, WatchdogCheckIntervalMs, WatchdogCheckIntervalMs);
     }
 
     /// <summary>停止轮询</summary>
     public async Task StopAsync()
     {
+        _watchdogTimer?.Dispose();
+        _watchdogTimer = null;
+
         _timerCts?.Cancel();
         _timerCts?.Dispose();
         _timerCts = null;
@@ -118,6 +140,9 @@ public class DevicePoller : IDisposable
         return _pipeline?.ResultQueue.TryDequeue(out values) == true;
     }
 
+    /// <summary>转发 ModbusService 的诊断日志</summary>
+    private void ModbusOnLog(string msg) => OnLog?.Invoke(msg);
+
     /// <summary>UI 刷新定时器（供外部 ViewModel 消费队列数据）</summary>
     private async Task UiRefreshLoop(CancellationToken ct)
     {
@@ -129,8 +154,28 @@ public class DevicePoller : IDisposable
         }
     }
 
+    /// <summary>
+    /// 看门狗检查器 —— 独立于采集线程，自己定时醒
+    /// 距上次喂狗超过阈值 = 线程疑似卡死（狗叫）→ 上报 + 停止采集，不自动无限重启
+    /// </summary>
+    private void CheckWatchdog(object? state)
+    {
+        var idleSeconds = (DateTime.Now - _lastHeartbeat).TotalSeconds;
+        if (idleSeconds <= WatchdogTimeoutSeconds) return;// 正常：最近喂过狗，安静
+
+        // 狗叫：超过阈值没喂狗，采集线程大概率卡死了
+        OnLog?.Invoke($"看门狗报警: 已 {idleSeconds:F0} 秒没有喂狗，采集线程疑似卡死，停止采集");
+        OnError?.Invoke(new TimeoutException($"采集线程 {idleSeconds:F0}s 无响应（看门狗判定卡死）"));
+
+        _watchdogTimer?.Dispose();// 只叫一次，避免每 10 秒重复叫
+        _watchdogTimer = null;
+        _ = StopAsync();          // 谨慎处理：先停再观察，不自动无限重启（断路器思想）
+    }
+
     public void Dispose()
     {
+        _watchdogTimer?.Dispose();
+        _watchdogTimer = null;
         _timerCts?.Cancel();
         _timerCts?.Dispose();
         _pipeline?.Dispose();

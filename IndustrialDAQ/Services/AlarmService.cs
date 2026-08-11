@@ -12,6 +12,15 @@ public class AlarmService
     public event Action<AlarmItem>? OnAlarm;
     public event Action<long, string>? OnAlarmClear; // 带设备Id：同一点位名可能出现在多台设备
 
+    /// <summary>
+    /// 断开设备时调用：撕掉这台设备"正在报警"的小纸条
+    /// 不撕的话，重连后数值还超限，会被当成"已经在报警"而不再触发（Add 返回 false）
+    /// </summary>
+    public void ResetDevice(long deviceId)
+    {
+        _activeAlarms.RemoveWhere(key => key.StartsWith($"{deviceId}:"));
+    }
+
     /// <summary>检查所有点位是否越限</summary>
     public List<AlarmItem> CheckLimits(long deviceId, string deviceName, List<TagConfig> tags, Dictionary<string, double> values)
     {

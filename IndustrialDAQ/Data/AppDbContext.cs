@@ -101,12 +101,15 @@ public class AppDbContext : DbContext
             .HasIndex(u => u.Username).IsUnique(); // 登录名唯一
 
         // 种子数据：初始管理员账号（建表时自动插一行）
+        // 密码存的是 SHA256("admin") 的哈希，不是明文
         modelBuilder.Entity<User>().HasData(new User
         {
             Id = 1,
             Username = "admin",
-            Password = "admin",
+            Password = "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918",
             DisplayName = "管理员",
+            Role = "Admin",
+            IsActive = true,
             CreatedAt = new DateTime(2026, 8, 9)
         });
 

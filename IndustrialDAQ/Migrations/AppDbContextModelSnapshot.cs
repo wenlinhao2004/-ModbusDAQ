@@ -238,7 +238,14 @@ namespace IndustrialDAQ.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Password")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
@@ -259,7 +266,9 @@ namespace IndustrialDAQ.Migrations
                             Id = 1L,
                             CreatedAt = new DateTime(2026, 8, 9, 0, 0, 0, 0, DateTimeKind.Unspecified),
                             DisplayName = "管理员",
-                            Password = "admin",
+                            IsActive = true,
+                            Password = "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918",
+                            Role = "Admin",
                             Username = "admin"
                         });
                 });

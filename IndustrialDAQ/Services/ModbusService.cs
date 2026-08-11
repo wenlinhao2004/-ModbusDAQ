@@ -1,4 +1,5 @@
-﻿using System.IO.Ports;
+﻿using System.IO;
+using System.IO.Ports;
 using System.Net.Sockets;
 using Modbus.Device;
 using IndustrialDAQ.Models;
@@ -18,6 +19,9 @@ public class ModbusService : IDeviceDriver
 
     public bool IsConnected { get; private set; }
     public string ConnectionType { get; private set; } = "无"; // "TCP" / "RTU"
+
+    /// <summary>诊断日志（供 UI 日志面板显示，排障用：NaN 路径的异常类型等）</summary>
+    public event Action<string>? OnLog;
 
     // ==================== 统一连接入口 (IDeviceDriver) ====================
 
@@ -139,9 +143,17 @@ public class ModbusService : IDeviceDriver
             var raw = (await _master!.ReadHoldingRegistersAsync(_slaveId, tag.Address, 1))[0];
             return raw * tag.Scale + tag.Offset;
         }
+        // 连接级失败（网线断、Socket 关、超时、对象已释放、未连接 socket 操作、NModbus4 通信异常）→ 如实上报，让上层走重连；别吞成 NaN 假装没事
+        catch (Exception ex) when (
+            ex is SocketException or IOException or TimeoutException or ObjectDisposedException or InvalidOperationException
+            || ex.GetType().Namespace?.StartsWith("Modbus") == true)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Modbus HR] 读取失败 '{tag.Name}'(地址{tag.Address}): {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[Modbus HR] 读取失败 '{tag.Name}'(地址{tag.Address}): [{ex.GetType().Name}] {ex.Message}");
+            OnLog?.Invoke($"[Modbus HR] '{tag.Name}' 读取失败: [{ex.GetType().Name}] {ex.Message}");
             return double.NaN;
         }
     }
@@ -154,9 +166,17 @@ public class ModbusService : IDeviceDriver
             var raw = (await _master!.ReadInputRegistersAsync(_slaveId, tag.Address, 1))[0];
             return raw * tag.Scale + tag.Offset;
         }
+        // 连接级失败（网线断、Socket 关、超时、对象已释放、未连接 socket 操作、NModbus4 通信异常）→ 如实上报，让上层走重连；别吞成 NaN 假装没事
+        catch (Exception ex) when (
+            ex is SocketException or IOException or TimeoutException or ObjectDisposedException or InvalidOperationException
+            || ex.GetType().Namespace?.StartsWith("Modbus") == true)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Modbus IR] 读取失败 '{tag.Name}'(地址{tag.Address}): {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[Modbus IR] 读取失败 '{tag.Name}'(地址{tag.Address}): [{ex.GetType().Name}] {ex.Message}");
+            OnLog?.Invoke($"[Modbus IR] '{tag.Name}' 读取失败: [{ex.GetType().Name}] {ex.Message}");
             return double.NaN;
         }
     }
@@ -169,9 +189,17 @@ public class ModbusService : IDeviceDriver
             var raw = (await _master!.ReadCoilsAsync(_slaveId, tag.Address, 1))[0];
             return raw ? 1.0 : 0.0;
         }
+        // 连接级失败（网线断、Socket 关、超时、对象已释放、未连接 socket 操作、NModbus4 通信异常）→ 如实上报，让上层走重连；别吞成 NaN 假装没事
+        catch (Exception ex) when (
+            ex is SocketException or IOException or TimeoutException or ObjectDisposedException or InvalidOperationException
+            || ex.GetType().Namespace?.StartsWith("Modbus") == true)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Modbus Coil] 读取失败 '{tag.Name}'(地址{tag.Address}): {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[Modbus Coil] 读取失败 '{tag.Name}'(地址{tag.Address}): [{ex.GetType().Name}] {ex.Message}");
+            OnLog?.Invoke($"[Modbus Coil] '{tag.Name}' 读取失败: [{ex.GetType().Name}] {ex.Message}");
             return double.NaN;
         }
     }
@@ -184,9 +212,17 @@ public class ModbusService : IDeviceDriver
             var raw = (await _master!.ReadInputsAsync(_slaveId, tag.Address, 1))[0];
             return raw ? 1.0 : 0.0;
         }
+        // 连接级失败（网线断、Socket 关、超时、对象已释放、未连接 socket 操作、NModbus4 通信异常）→ 如实上报，让上层走重连；别吞成 NaN 假装没事
+        catch (Exception ex) when (
+            ex is SocketException or IOException or TimeoutException or ObjectDisposedException or InvalidOperationException
+            || ex.GetType().Namespace?.StartsWith("Modbus") == true)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Modbus DI] 读取失败 '{tag.Name}'(地址{tag.Address}): {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[Modbus DI] 读取失败 '{tag.Name}'(地址{tag.Address}): [{ex.GetType().Name}] {ex.Message}");
+            OnLog?.Invoke($"[Modbus DI] '{tag.Name}' 读取失败: [{ex.GetType().Name}] {ex.Message}");
             return double.NaN;
         }
     }

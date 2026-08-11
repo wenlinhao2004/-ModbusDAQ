@@ -1,4 +1,5 @@
 using IndustrialDAQ.Data.Entities;
+using Microsoft.EntityFrameworkCore;
 
 namespace IndustrialDAQ.Data.Repositories;
 
@@ -19,5 +20,15 @@ public class OperationLogRepository : IOperationLogRepository
             Timestamp = DateTime.Now
         });
         await db.SaveChangesAsync();
+    }
+
+    public async Task<List<OperationLog>> GetRecentAsync(int limit)
+    {
+        using var db = new AppDbContext();
+        return await db.OperationLogs
+            .AsNoTracking()
+            .OrderByDescending(o => o.Id) // 新的在前
+            .Take(limit)
+            .ToListAsync();
     }
 }

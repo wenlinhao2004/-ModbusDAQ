@@ -1,0 +1,39 @@
+<Window x:Class="IndustrialDAQ.Views.LoginWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="登录 - 工业设备数据采集监控系统" Width="400"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+        Background="White">
+    <!-- 高度自动跟着内容走，永远不会挤 -->
+    <Grid Margin="30,26">
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="工业设备数据采集监控系统" FontSize="16" FontWeight="Bold"
+                       HorizontalAlignment="Center"/>
+            <TextBlock Text="请登录" FontSize="12" Foreground="Gray"
+                       HorizontalAlignment="Center" Margin="0,2,0,20"/>
+
+            <TextBlock Text="用户名" FontSize="12" Foreground="Gray"/>
+            <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                     Padding="6" Height="30" Margin="0,2,0,12" FontSize="13"/>
+
+            <TextBlock Text="密码" FontSize="12" Foreground="Gray"/>
+            <PasswordBox x:Name="PasswordBox" Padding="6" Height="30"
+                         Margin="0,2,0,6" FontSize="13"
+                         KeyDown="PasswordBox_KeyDown"/>
+
+            <TextBlock Text="{Binding ErrorMessage}" Foreground="Red" FontSize="12"
+                       Margin="0,0,0,10" TextWrapping="Wrap" MinHeight="16"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" Width="72" Height="30" Margin="0,0,8,0"
+                        Command="{Binding CancelCommand}"
+                        CommandParameter="{Binding RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="登录" Width="72" Height="30"
+                        Background="#007ACC" Foreground="White" BorderThickness="0" Cursor="Hand"
+                        Command="{Binding LoginCommand}"
+                        CommandParameter="{Binding RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

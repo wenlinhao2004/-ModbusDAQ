@@ -124,6 +124,31 @@
                 </Button>
                 <TextBlock Text="{Binding WriteStatus}" VerticalAlignment="Center"
                            FontSize="12" Foreground="#E67E22"/>
+
+                <!-- ===== 当前登录用户 + 用户管理入口 ===== -->
+                <Border Width="2" Background="#CCC" Margin="12,2,10,2"/>
+                <TextBlock Text="{Binding CurrentUserText}" VerticalAlignment="Center"
+                           FontSize="12" Foreground="#007ACC" Margin="0,0,10,0"/>
+                <!-- 只有管理员看得到（微概念⑦：第一道防线-看不见）；
+                     命令里还有第二道（IsAdmin 检查），双保险 -->
+                <Button Content="用户管理" Command="{Binding OpenUserManagementCommand}"
+                        Width="80" Height="28" Margin="0,0,4,0"
+                        Background="#5CB85C" Foreground="White" BorderThickness="0"
+                        Cursor="Hand">
+                    <Button.Resources>
+                        <Style TargetType="Border"><Setter Property="CornerRadius" Value="4"/></Style>
+                    </Button.Resources>
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Visibility" Value="Visible"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsAdmin}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
             </WrapPanel>
         </Border>
 
@@ -312,6 +337,43 @@
                                                 <TextBlock Grid.Column="2" Text="{Binding Timestamp}"
                                                            FontSize="10" Foreground="Gray"/>
                                             </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Border>
+                </TabItem>
+
+                <!-- ====== 操作日志 Tab ====== -->
+                <TabItem Header="操作日志">
+                    <Border Padding="8" Background="#FAFAFF">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                                <TextBlock Text="最近操作记录" FontSize="14" FontWeight="Bold"
+                                           VerticalAlignment="Center"/>
+                                <Button Content="刷新" Command="{Binding RefreshOperationLogsCommand}"
+                                        Width="50" Height="24" Margin="12,0,0,0" FontSize="12"/>
+                            </StackPanel>
+                            <!-- 台账本：谁在什么时候干了什么 -->
+                            <ListBox ItemsSource="{Binding OperationLogItems}" BorderThickness="0"
+                                     Background="Transparent">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="3,2" Margin="0,0,0,1">
+                                            <StackPanel>
+                                                <TextBlock FontSize="11">
+                                                    <Run Text="{Binding TimeText, Mode=OneWay}" Foreground="Gray"/>
+                                                    <Run Text="  "/>
+                                                    <Run Text="{Binding Operator, Mode=OneWay}" FontWeight="Bold"/>
+                                                    <Run Text="  "/>
+                                                    <Run Text="{Binding Action, Mode=OneWay}" Foreground="#007ACC"/>
+                                                    <Run Text="  "/>
+                                                    <Run Text="{Binding Target, Mode=OneWay}"/>
+                                                </TextBlock>
+                                                <TextBlock FontSize="10" Foreground="Gray"
+                                                           Text="{Binding Detail, Mode=OneWay}"/>
+                                            </StackPanel>
                                         </Border>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
