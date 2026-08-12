@@ -195,7 +195,7 @@ public class S7Driver : IDeviceDriver
     /// PC (小端序 double) → S7 (大端序字节)
     /// 写数据时的逆转换: 先转小端字节 → 翻转 → 写入 PLC
     /// </summary>
-    private static byte[] ConvertToBytes(double value, string dataType, int bitOffset)
+    internal static byte[] ConvertToBytes(double value, string dataType, int bitOffset)
     {
         byte[] bytes = dataType switch
         {
@@ -216,7 +216,7 @@ public class S7Driver : IDeviceDriver
     /// 将 S7 大端序字节转换为 double 值
     /// S7 (大端序) → PC (小端序): 读取后翻转字节再转换
     /// </summary>
-    private static double ConvertFromBytes(byte[] bytes, string dataType, int bitOffset)
+    internal static double ConvertFromBytes(byte[] bytes, string dataType, int bitOffset)
     {
         return dataType switch
         {
@@ -230,7 +230,7 @@ public class S7Driver : IDeviceDriver
     }
 
     /// <summary>大端序 → 小端序字节翻转</summary>
-    private static byte[] SwapEndian(byte[] bytes, int count)
+    internal static byte[] SwapEndian(byte[] bytes, int count)
     {
         var result = new byte[count];
         Array.Copy(bytes, result, count);

@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="IndustrialDAQ.Tests/IndustrialDAQ.Tests.csproj" Id="d4c3d8df-7b1b-4de6-ad3e-f1bfb4c6dc59" />
   <Project Path="IndustrialDAQ/IndustrialDAQ.csproj" />
 </Solution>

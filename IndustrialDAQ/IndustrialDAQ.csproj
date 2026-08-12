@@ -30,6 +30,11 @@
     </None>
   </ItemGroup>
 
+  <!-- 给测试项目开"后门":internal 成员只对 IndustrialDAQ.Tests 可见 -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="IndustrialDAQ.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <Folder Include="Data\Repositories\" />
   </ItemGroup>
