@@ -99,4 +99,61 @@ public class AlarmServiceTests
             Assert.Equal(expectedType, alarms[0].Type);
         }
     }
+
+
+    [Fact]
+    public void 复位设备_再越限_应该重新报警()
+    {
+        // Arrange:摆道具 —— 95 度越限,报第 1 次
+        var service = new AlarmService();
+        var tags = new List<TagConfig>
+      {
+          new TagConfig { Name = "主电机温度", HighLimit = 90, LowLimit = 0 }
+      };
+        var values = new Dictionary<string, double> { ["主电机温度"] = 95 };
+
+        Assert.Single(service.CheckLimits(1, "1号机", tags, values));
+
+        // 不复位再来一次 —— 纸条还在,不重复报警
+        Assert.Empty(service.CheckLimits(1, "1号机", tags, values));
+
+        // Act:复位设备,撕掉这张纸条(模拟断线重连)
+        service.ResetDevice(1);
+
+        // Assert:重连后再越限 —— 必须重新报警
+        Assert.Single(service.CheckLimits(1, "1号机", tags, values));
+    }
+
+    [Fact]
+    public void 复位只撕本设备的纸条_不影响其他设备()
+    {
+        // Arrange:1号机和2号机有同名点位,同时越限,各报 1 条
+        var service = new AlarmService();
+        var tags = new List<TagConfig>
+      {
+          new TagConfig { Name = "主电机温度", HighLimit = 90, LowLimit = 0 }
+      };
+        var values = new Dictionary<string, double> { ["主电机温度"] = 95 };
+
+        Assert.Single(service.CheckLimits(1, "1号机", tags, values));
+        Assert.Single(service.CheckLimits(2, "2号机", tags, values));
+
+        // Act:只复位 1 号机
+        service.ResetDevice(1);
+
+        // Assert:1号机再越限重新报警;2号机的纸条还在,不报
+        Assert.Single(service.CheckLimits(1, "1号机", tags, values));
+        Assert.Empty(service.CheckLimits(2, "2号机", tags, values));
+    }
+
+    [Fact]
+    public void 复位没有报警的设备_不应抛异常()
+    {
+        // Arrange:全新的服务,一张纸条都没有
+        var service = new AlarmService();
+
+        // Act & Assert:调用不抛异常就算通过
+        service.ResetDevice(1);
+        service.ResetDevice(99);
+    }
 }

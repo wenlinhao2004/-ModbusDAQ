@@ -20,18 +20,27 @@ public static class DataExporter
         var encoding = Encoding.GetEncoding("GB2312");
 
         using var writer = new StreamWriter(filePath, false, encoding);
-        writer.WriteLine("序号,点位名称,数值,时间");
-
-        int index = 1;
-        foreach (var r in records)
-        {
-            writer.WriteLine($"{index++},{r.TagName},{r.Value:F2},{r.Timestamp}");
-        }
+        writer.Write(BuildCsvContent(records));
 
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
             FileName = "explorer.exe",
             Arguments = $"/select,\"{Path.GetFullPath(filePath)}\""
         });
+    }
+
+    /// <summary>生成 CSV 文件内容(标题行 + 数据行)——抽成纯方法,方便单元测试直接调用,不弹窗口</summary>
+    internal static string BuildCsvContent(IEnumerable<HistoryRecord> records)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("序号,点位名称,数值,时间");
+
+        int index = 1;
+        foreach (var r in records)
+        {
+            sb.AppendLine($"{index++},{r.TagName},{r.Value:F2},{r.Timestamp}");
+        }
+
+        return sb.ToString();
     }
 }
